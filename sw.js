@@ -1,0 +1,15 @@
+// Kakei Bloom: オフラインでも開けるようにする（データは端末の中に保存）
+const CACHE = 'kakeibloom-v1';
+const FILES = ['./', './index.html', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png', './icon-32.png'];
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
+self.addEventListener('fetch', e => {
+  const r = e.request; if (r.method !== 'GET') return;
+  const url = new URL(r.url);
+  if (url.origin === location.origin){
+    // 自分のファイル: ネットにつながれば最新を取り、だめならキャッシュ
+    e.respondWith(fetch(r).then(res => { const cp = res.clone(); caches.open(CACHE).then(c => c.put(r, cp)); return res; }).catch(() => caches.match(r, {ignoreSearch:true}).then(m => m || caches.match('./index.html'))));
+  } else if (/fonts\.(googleapis|gstatic)\.com/.test(url.host)){
+    e.respondWith(caches.match(r).then(m => m || fetch(r).then(res => { const cp = res.clone(); caches.open(CACHE).then(c => c.put(r, cp)); return res; })));
+  }
+});
