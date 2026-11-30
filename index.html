@@ -13,6 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0E0E0E" media="(prefers-color-scheme: dark)">
+<title>Kakei Bloom</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
@@ -374,6 +375,7 @@ body[data-tab="plan"] .dock,body[data-tab="garden"] .dock{display:none}
 .sc b{font-size:14px;color:var(--blue)}
 .scgrp{display:flex;flex-direction:column;gap:8px;padding:10px 0 12px;border-bottom:1.5px solid var(--hair)}
 .scg{display:flex;align-items:center;gap:8px;font-size:14px}.scg .ico{display:flex}
+.sc[aria-pressed="true"]{background:var(--blue);color:var(--on-blue);border-color:var(--blue)}
 .sc.add{border-style:dashed;color:var(--sub);font-weight:600}
 .sc.del{border-color:var(--warn)}.sc.del svg{color:var(--warn)}
 /* AIに頼む */
@@ -1112,6 +1114,7 @@ function viewGarden(){
   let h = `<div class="title"><div><h1>Garden</h1><small>これまで育てた花</small></div><span class="chip">${L.length}か月</span></div>${sampleBar()}${yearCard()}${prizesHtml()}
   <div class="sec"><h2>Garden</h2><small>月ごとの花</small></div><div class="garden" id="garden">${L.map(s => `<button class="gplant${s.key === cur ? ' now' : ''}" data-m="${s.key}" type="button" aria-label="${monthLabel(s.key)} ${STAGES[stageOf(s.pts)][1]}">${plantSvg(stageOf(s.pts), speciesOf(s.key), 'gp')}<span class="gl">${s.key === cur ? '今月' : moOf(s.key) + '月'}</span></button>`).join('')}</div>
   <div class="gsum"><div><small>咲かせた花</small><b class="num">${bloom}<i>本</i></b></div><div><small>これまでためた</small><b class="num">${yen(totSaved)}</b></div></div>
+  <button class="prow" id="anBtn" type="button" style="margin-top:14px"><span class="ico">${IC.ai(22)}</span><span class="lbl stack">AIに分析してもらう<small>記録・振り分け・月のお金をまとめて頼む</small></span>${IC.chevR()}</button>
   <div class="sec"><h2>Months</h2><small>月ごとの記録</small></div><div class="mlist">`;
   for (const s of [...L].reverse()){
     const sg = stageOf(s.pts);
@@ -1211,6 +1214,7 @@ function bindView(){
     const g = $('#garden'); if (g) g.scrollLeft = g.scrollWidth;
     sc.querySelectorAll('[data-m]').forEach(b => b.onclick = () => openMonth(b.dataset.m));
     sc.querySelectorAll('[data-pz]').forEach(b => b.onclick = () => openPrize(b.dataset.pz));
+    const an = $('#anBtn'); if (an) an.onclick = () => { if (!ready) return toast('読み込み中です'); openAsk('analyze'); };
   } else {
     updatePlanTotals();
     sc.querySelectorAll('[data-list]').forEach(b => b.onclick = () => openListEdit(b.dataset.list));
@@ -1570,30 +1574,95 @@ function useAiAnswer(raw){
   if (items.length > 1) items.forEach(i => i.receipt = true);
   runQueue(items); return true;
 }
-function openAsk(){
-  let mode = $('#quickText').value.trim() ? 'text' : 'photo';
+/* AIに分析してもらう: 記録・振り分け・月のお金をテキストにまとめる */
+const TL = {invest:'投資', consume:'消費', waste:'浪費'};
+const AN_RANGE = [['cur', '今月'], ['m3', '直近3か月'], ['all', 'これまで全部']];
+const AN_FOCUS = [['all', 'まるごと見直し'], ['cut', '節約できるところ'], ['alloc', '予算の振り分け'], ['save', '貯金・投資のペース']];
+const AN_ASK = {
+  all:'家計全体を見て、よくできている点、気になる点、来月からできる具体的な工夫を3つ教えてください。',
+  cut:'ムリなく減らせそうな出費を、ジャンル・品目・支払い方法の傾向から探して、優先順に3つ教えてください。我慢のしすぎにならない提案だとうれしいです。',
+  alloc:'実際の使い方に合わせて、ジャンルごとの月の予算をどう振り分け直すとよいか、具体的な金額の案を表で出してください（合計は今月使える額に合わせて）。',
+  save:'貯金・積立投資・突発の箱のペースが目標に対して足りているか、無理がないかを見て、今後の積み立て額の案を教えてください。'
+};
+const ymd = ts => { const d = new Date(ts); return `${d.getMonth() + 1}/${d.getDate()}`; };
+async function analysisText(range, focus){
+  const all = await collectAll(), keys = Object.keys(all.months).filter(k => k <= month.key).sort();
+  const pick = range === 'cur' ? keys.slice(-1) : range === 'm3' ? keys.slice(-3) : keys;
+  const p = book.plan, L = [];
+  L.push('家計簿アプリ「Kakei Bloom」のデータです。家計の相談相手として分析してください。');
+  L.push('ルール: 責めたり、マイナスな言い方をしたりせず、続けられる提案をしてください。「我慢」はお金を使わずにすんだ記録です。月の区切りは毎月' + (p.startDay || 25) + '日です。');
+  L.push(''); L.push('【お願い】' + AN_ASK[focus]);
+  L.push(''); L.push('【毎月のお金の流れ（計画）】');
+  L.push(`給料（手取り） ${yen(p.income || 0)}`);
+  L.push(`固定費 ${yen(sum(p.fixed, x => x.amount))}（${p.fixed.map(x => `${x.name} ${yen(x.amount)}`).join('、') || 'なし'}）`);
+  L.push(`サブスク ${yen(sum(p.subs, x => x.amount))}（${p.subs.map(x => `${x.name} ${yen(x.amount)}`).join('、') || 'なし'}）`);
+  L.push(`積立投資 ${yen(p.invest || 0)}／突発の箱 年${yen(p.reserveYear || 0)}（月${yen(Math.round((p.reserveYear || 0) / 12))}）／目標貯金 ${yen(p.saveTarget || 0)}`);
+  L.push(`今月使える額 ${yen(usableOf(p))}`);
+  L.push('ジャンルの予算: ' + p.genres.map(g => `${g.name} ${yen(g.budget)}（${TL[g.type || 'consume']}）`).join('、'));
+  const jars = activeJars();
+  if (jars.length){ L.push(''); L.push('【貯金箱】'); jars.forEach(j => L.push(`${j.name}: ${yen(j.saved)}` + (j.goal ? ` / 目標 ${yen(j.goal)}` : ''))); }
+  const evs = (book.events || []).filter(e => e.year >= yOf(curKey()) || !evInfo(e).cleared);
+  if (evs.length){ L.push(''); L.push('【イベント枠・前借り】'); evs.forEach(e => { const v = evInfo(e); L.push(`${e.name}: 合計 ${yen(e.total || 0)}（貯金箱から ${yen(e.jarAmt || 0)}・前借り ${yen(e.borrow || 0)}${e.borrow ? `を${e.months}か月で返済、残り ${yen(v.left)}` : ''}）`); }); }
+  const ws = wishes().filter(w => !w.result);
+  if (ws.length){ L.push(''); L.push('【検討中の欲しいもの】'); ws.forEach(w => L.push(`${w.name} ${yen(w.price || 0)}（${TL[w.type] || ''}）`)); }
+  for (const k of pick){
+    const m = all.months[k]; if (!m) continue;
+    const pl = m.plan || p, st = stats(m), sm = monthSummary(m), r = periodRange(k);
+    L.push(''); L.push(`【${monthLabel(k)}（${ymd(r.start)}〜${ymd(+r.end - 1)}）${k === month.key ? ' ※いまの月・途中' : ''}】`);
+    L.push(`使える額 ${yen(st.usable)}／使った ${yen(st.spent)}／貯金箱へ ${yen(st.moved)}／残り ${yen(st.remaining)}`);
+    const gl = (pl.genres || []).map(g => g.name); Object.keys(st.bySpent || {}).forEach(g => { if (!gl.includes(g)) gl.push(g); });
+    L.push('ジャンル別（使った / 予算）: ' + gl.map(g => { const b = (pl.genres || []).find(x => x.name === g); return `${g} ${yen(st.bySpent[g] || 0)}${b ? ' / ' + yen(b.budget) : ''}`; }).join('、'));
+    L.push(`種類別: 投資 ${yen(sm.types.invest || 0)}、消費 ${yen(sm.types.consume || 0)}、浪費 ${yen(sm.types.waste || 0)}`);
+    L.push(`支払い別: 現金 ${yen(sm.pay.cash)}、カード ${yen(sm.pay.card)}、QR ${yen(sm.pay.qr)}`);
+    L.push(`我慢 ${st.gamanN}回（浮いたお金 ${yen(st.gaman)}）／ポイント ${sm.pts.toLocaleString()}P`);
+    if (range !== 'all' || k >= keys.slice(-3)[0]){
+      const es = [...m.entries].sort((a, b) => a.ts - b.ts).slice(-120);
+      if (es.length){ L.push('記録（日付, 種類, ジャンル, 金額, メモ, 支払い）:');
+        es.forEach(e => L.push(`${ymd(e.ts)}, ${KLABEL[e.kind] || e.kind}, ${e.genre || (e.jarId ? (book.jars.find(j => j.id === e.jarId) || {}).name || '' : '')}, ${e.amount}, ${(e.memo || '').replace(/[,\n]/g, ' ')}, ${e.pay ? PAY[e.pay] || '' : ''}`)); }
+    }
+  }
+  return L.join('\n');
+}
+function openAsk(mode0){
+  const ins = !!caps.sample;   // Claudeの中（試作）では、コピーだけ
+  let mode = mode0 || ($('#quickText').value.trim() ? 'text' : 'photo'), range = 'm3', focus = 'all', cache = '';
   const url = book.aiUrl || '';
   openSheet(`<h3><span class="ico h">${IC.ai(22)}</span>AIに頼む</h3>
-    <button class="btn hl" id="aPaste" type="button">${IC.check(22)}AIの答えを貼り付けて記録</button>
-    <p class="note" style="margin:-4px 0 0;text-align:center">AIの答えをコピーしてから押してください</p>
-    <textarea class="ta" id="aBox" placeholder="ここに貼り付けてもOK" hidden></textarea>
+    <div id="aRec"><button class="btn hl" id="aPaste" type="button">${IC.check(22)}AIの答えを貼り付けて記録</button>
+    <p class="note" style="margin:4px 0 0;text-align:center">AIの答えをコピーしてから押してください</p>
+    <textarea class="ta" id="aBox" placeholder="ここに貼り付けてもOK" hidden></textarea></div>
     <div class="sec" style="margin-top:6px"><h2 style="font-size:16px">Ask</h2><small>頼みたいことは？</small></div>
-    <div class="seg" data-pick="mode"><button type="button" aria-pressed="${mode === 'photo'}" data-v="photo">${IC.camera(18)}レシート・写真</button><button type="button" aria-pressed="${mode === 'text'}" data-v="text">文章</button></div>
+    <div class="seg" data-pick="mode"><button type="button" aria-pressed="${mode === 'photo'}" data-v="photo">${IC.camera(18)}写真</button><button type="button" aria-pressed="${mode === 'text'}" data-v="text">文章</button><button type="button" aria-pressed="${mode === 'analyze'}" data-v="analyze">分析</button></div>
+    <div id="aOpt" hidden>
+      <div class="seg" data-pick="range">${AN_RANGE.map(([v, l]) => `<button type="button" aria-pressed="${v === range}" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="scs" data-pick="focus" style="margin-top:8px">${AN_FOCUS.map(([v, l]) => `<button class="sc" type="button" aria-pressed="${v === focus}" data-v="${v}"><span>${l}</span></button>`).join('')}</div>
+    </div>
     <div class="pre" id="aPre"></div>
     <p class="note" id="aNote" style="margin:0"></p>
-    ${url ? `<button class="btn" id="aSame" type="button">いつものチャットで頼む</button><button class="btn ghost sm" id="aNew" type="button">新しいClaudeのチャットで</button>`
+    ${ins ? `<button class="btn" id="aCopy" type="button">頼む文をコピー</button>`
+      : url ? `<button class="btn" id="aSame" type="button">いつものチャットで頼む</button><button class="btn ghost sm" id="aNew" type="button">新しいClaudeのチャットで</button>`
       : `<button class="btn" id="aNew" type="button">Claudeを開いて頼む</button>`}`, c => {
-    const draw = () => { $('#aPre', c).textContent = aiPrompt(mode);
-      $('#aNote', c).textContent = mode === 'photo' ? '頼む文をコピーしてチャットを開きます。貼り付けて、レシートの写真を添付して送ってください。' : '頼む文をコピーしてチャットを開きます。貼り付けて送ってください。'; };
-    bindPick(c, () => { mode = picked(c, 'mode'); draw(); }); draw();
+    const getText = async () => mode === 'analyze' ? (cache || (cache = await analysisText(range, focus))) : aiPrompt(mode);
+    const draw = async () => {
+      $('#aOpt', c).hidden = mode !== 'analyze'; $('#aRec', c).hidden = mode === 'analyze';
+      $('#aPre', c).textContent = mode === 'analyze' ? 'まとめています…' : ''; 
+      const t = await getText(); $('#aPre', c).textContent = t;
+      const how = ins ? 'コピーしたら、Claudeのチャットに貼り付けて送ってください。' : '頼む文をコピーしてチャットを開きます。';
+      $('#aNote', c).textContent = mode === 'photo' ? `${how}レシートの写真を添付して送ってください。` : mode === 'analyze' ? `${how}答えはチャットで読めます（記録はされません）。金額などのデータがAIに送られます。` : how;
+    };
+    bindPick(c, (n, v) => { if (n === 'mode') mode = v; if (n === 'range') range = v; if (n === 'focus') focus = v; cache = ''; draw(); });
+    draw();
     const go = async same => {
-      const text = aiPrompt(mode); await copyText(text);
+      const text = await getText(); const ok = await copyText(text);
       book.aiAskedAt = Date.now(); persist(); closeSheet();
+      if (ins){ toast(ok ? '頼む文をコピーしました。Claudeのチャットに貼り付けて送ってください' : 'コピーできませんでした', '', 4500); return; }
       if (same && url){ toast('頼む文をコピーしました。チャットに貼り付けて送ってください', '', 4500); openUrl(url); }
+      else if (text.length > 1800){ toast('頼む文をコピーしました。チャットに貼り付けて送ってください', '', 4500); openUrl('https://claude.ai/new'); }
       else openUrl('https://claude.ai/new?q=' + encodeURIComponent(text));
     };
     const s = $('#aSame', c); if (s) s.onclick = () => go(true);
-    $('#aNew', c).onclick = () => go(false);
+    const nw = $('#aNew', c); if (nw) nw.onclick = () => go(false);
+    const cp = $('#aCopy', c); if (cp) cp.onclick = () => go(false);
     $('#aPaste', c).onclick = async () => {
       const box = $('#aBox', c);
       if (!box.hidden && box.value.trim()){ useAiAnswer(box.value); return; }
