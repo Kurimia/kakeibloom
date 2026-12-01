@@ -377,6 +377,7 @@ body[data-tab="plan"] .dock,body[data-tab="garden"] .dock{display:none}
 .scg{display:flex;align-items:center;gap:8px;font-size:14px}.scg .ico{display:flex}
 .sc[aria-pressed="true"]{background:var(--blue);color:var(--on-blue);border-color:var(--blue)}
 .sc.add{border-style:dashed;color:var(--sub);font-weight:600}
+.bk{margin-top:2px}.bk .note{margin:6px 2px 0;font-size:12px;line-height:1.6}
 .sc.del{border-color:var(--warn)}.sc.del svg{color:var(--warn)}
 /* AIに頼む */
 .pre{white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.55;max-height:170px;overflow:auto;border:1.5px solid var(--hair);border-radius:3px;padding:10px 12px;color:var(--sub)}
@@ -1000,6 +1001,7 @@ function viewMonth(){
   const un = usableOf(p) - allocOf(p);
   if (un) h += `<p class="unalloc">${un > 0 ? `未配分 ${yen(un)}` : `配分が ${yen(-un)} オーバー`}</p>`;
 
+  h += bulkHtml();
   const list = [...month.entries].sort((a, b) => b.ts - a.ts);
   h += `<div class="sec"><h2>History</h2><small>今月の記録</small></div><div class="hist">`;
   if (!list.length) h += `<p class="empty-note">下の入力欄から記録すると、花が育ちはじめます</p>`;
@@ -1010,7 +1012,7 @@ function viewMonth(){
       if (dl !== last){ h += `<div class="day"><span>${dl}</span></div>`; last = dl; }
       const j = e.jarId ? jarById(e.jarId) : null;
       let ic, title = e.memo, sub = '', amt = '';
-      if (e.kind === 'spend'){ ic = gIcon(e.genre, 22); title = e.memo || e.genre; const t = typeOf(e); sub = `${e.genre}・${PAY[e.pay] || 'カード'}${t !== 'consume' ? '・' + WTYPE[t].label : ''}`; amt = `−${yen(e.amount)}`; }
+      if (e.kind === 'spend'){ ic = gIcon(e.genre, 22); title = e.memo || e.genre; const t = typeOf(e); sub = `${e.genre}・${PAY[e.pay] || 'カード'}${t !== 'consume' ? '・' + WTYPE[t].label : ''}${e.bulk ? '・まとめ買い' + (e.span ? `（${spanTxt(e.span)}もち）` : '') : ''}`; amt = `−${yen(e.amount)}`; }
       else if (e.kind === 'gaman'){ ic = IC.sprout(22); title = e.memo || '我慢'; sub = e.src === 'wish' ? '検討してやめた' : '我慢'; amt = e.amount ? `<span class="mark">${yen(e.amount)}</span>` : ''; }
       else if (e.kind === 'achieve'){ ic = IC.trophy(22); sub = '達成！'; amt = `<span class="mark">${yen(e.amount)}</span>`; }
       else if (e.kind === 'reward'){ ic = IC.trophy(22); sub = 'ご褒美箱で買った'; amt = `<span class="mark">${yen(e.amount)}</span>`; }
@@ -1326,6 +1328,71 @@ function showNotice(){
     <button class="btn hl" data-close type="button">${IC.check(22)}OK</button>`);
   sparkle();
 }
+/* まとめ買い: 同じ名前（メモ）を前回買った日から、使い切り期間をざっくり計算する */
+const bkey = s => (s || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+const bulkLog = () => (book.bulkLog = book.bulkLog || []);
+function bulkPrev(name, ts, exceptId){
+  const k = bkey(name); if (!k) return null; let best = null;
+  for (const x of bulkLog()) if (x.id !== exceptId && x.k === k && x.ts < ts && (!best || x.ts > best.ts)) best = x;
+  return best;
+}
+function bulkSync(e){
+  if (!book) return;
+  const L = bulkLog().filter(x => x.id !== e.id);
+  if (e.kind === 'spend' && e.bulk && e.memo) L.push({id:e.id, k:bkey(e.memo), name:e.memo, ts:e.ts, amount:e.amount});
+  book.bulkLog = L.sort((a, b) => a.ts - b.ts).slice(-300);
+}
+const spanDays = (prev, ts) => Math.max(1, Math.round((ts - prev.ts) / DAY));
+const spanTxt = d => d < 45 ? `${d}日` : d < 700 ? `約${(Math.round(d / 30.4 * 2) / 2)}か月` : `約${(Math.round(d / 365 * 2) / 2)}年`;
+function bulkMsg(prev, ts){   // 画面に出す一文
+  const d = spanDays(prev, ts), per = Math.round(prev.amount / d);
+  return `前回（${ymd(prev.ts)}・${yen(prev.amount)}）から${spanTxt(d)}で使い切り。1日あたり約${yen(per)}、1か月あたり約${yen(Math.round(per * 30.4))}です。`;
+}
+function bulkStock(){   // 商品ごとの「もち」の目安と、次の買い時
+  const g = {}; bulkLog().forEach(x => (g[x.k] = g[x.k] || {name:x.name, a:[]}).a.push(x));
+  const now = Date.now();
+  return Object.values(g).map(o => {
+    const a = o.a.sort((x, y) => x.ts - y.ts), last = a[a.length - 1];
+    const sp = a.slice(1).map((x, i) => (x.ts - a[i].ts) / DAY).slice(-3);
+    const typ = sp.length ? Math.max(1, Math.round(sp.reduce((u, v) => u + v, 0) / sp.length)) : 0;
+    const next = typ ? last.ts + typ * DAY : 0;
+    return {name:o.name, last, typ, next, left: typ ? Math.round((next - now) / DAY) : null, monthly: typ ? Math.round(last.amount / (typ / 30.4)) : null};
+  }).sort((x, y) => (x.left === null) - (y.left === null) || (x.left - y.left));
+}
+function bulkHtml(){
+  const L = bulkStock(); if (!L.length) return '';
+  const mon = month.entries.filter(e => e.kind === 'spend' && e.bulk), tot = sum(mon, e => e.amount);
+  const eq = sum(mon, e => { const it = L.find(x => x.last && bkey(x.name) === bkey(e.memo)); return it && it.typ ? Math.round(e.amount / (it.typ / 30.4)) : e.amount; });
+  let h = `<div class="sec"><h2>Stock</h2><small>まとめ買いのもち</small></div><div class="hist">`;
+  if (tot) h += `<p class="unalloc" style="margin:0 0 4px;text-align:left">今月のまとめ買い ${yen(tot)}${eq !== tot ? `・月割りにすると約${yen(eq)}` : ''}</p>`;
+  L.slice(0, 6).forEach(x => {
+    const sub = x.typ ? `${spanTxt(x.typ)}もち・` + (x.left > 0 ? `次は${ymd(x.next)}ごろ（あと${x.left}日）` : x.left === 0 ? '今日あたりが買い時です' : `目安から${-x.left}日たちました`) : '次に買うと、もちの目安が分かります';
+    h += `<div class="rec"><span class="m"><b>${esc(x.name)}</b><small>${esc(sub)}</small></span><span class="a num">${x.typ ? '月割り ' + yen(x.monthly) : yen(x.last.amount)}</span></div>`;
+  });
+  return h + `</div>`;
+}
+function bulkUi(c, on0, exceptId, getTs){
+  let on = !!on0, touched = !!on0;
+  const box = document.createElement('div'); box.className = 'bk';
+  box.innerHTML = `<button class="sc" id="fBulk" type="button" aria-pressed="${on}"><span>まとめ買い</span></button><p class="note" id="bkHint" hidden></p>`;
+  $('#fMemo', c).closest('.field').after(box);
+  const hint = $('#bkHint', box), btn = $('#fBulk', box);
+  const draw = () => {
+    btn.setAttribute('aria-pressed', on); const name = $('#fMemo', c).value.trim();
+    if (!on){ hint.hidden = true; return; }
+    hint.hidden = false;
+    if (!name){ hint.textContent = 'メモに品名（例：プロテイン）を入れておくと、次に同じものを買ったとき、使い切るまでの期間をざっくり計算します。'; return; }
+    const prev = bulkPrev(name, getTs(), exceptId);
+    hint.textContent = prev ? bulkMsg(prev, getTs()) : `「${name}」のまとめ買いは初めてです。次に同じ名前で買ったとき、使い切り期間を計算します。`;
+  };
+  btn.onclick = () => { on = !on; touched = true; draw(); };
+  $('#fMemo', c).addEventListener('input', () => {
+    if (!touched && !on && bulkLog().some(x => x.k === bkey($('#fMemo', c).value))) on = true;
+    draw();
+  });
+  draw();
+  return () => on;
+}
 function commit(e, target = month, quiet = false){
   if (!ready){ toast('読み込み中です。少し待ってからもう一度どうぞ。'); return null; }
   e.id = newId(); e.ts = e.ts || Date.now(); e.amount = toNum(e.amount);
@@ -1333,7 +1400,8 @@ function commit(e, target = month, quiet = false){
   if (TO_JAR.includes(e.kind) && !jarById(e.jarId)) e.jarId = ensureJar().id;
   for (const k of Object.keys(e)) if (e[k] === undefined || e[k] === null || e[k] === '') delete e[k];
   const j = e.jarId ? jarById(e.jarId) : null, before = j ? jarP(j) : 0, p0 = pointsOf(target).total;
-  target.entries.push(e); applyJar(e, 1);
+  if (e.bulk && e.kind === 'spend' && e.memo){ const pv = bulkPrev(e.memo, e.ts); if (pv) e.span = spanDays(pv, e.ts); } else { delete e.bulk; delete e.span; }
+  target.entries.push(e); applyJar(e, 1); bulkSync(e);
   lastGain = gainFrom(p0, target);
   if (target !== month) target._dirty = true;
   persist(); render();
@@ -1348,7 +1416,7 @@ function praise(e, j, before){
     const left = gg ? gg.budget - (st.bySpent[e.genre] || 0) : null;
     const low = left !== null && left >= 0 && gg.budget && left < gg.budget * .2;
     const head = lastGain && lastGain.gain >= PT.rec + PT.day ? '今日も記録できました！' : pick(['記録えらい！', '記録ナイス！', 'ちゃんと記録できました']);
-    toast(`${head}${g}\n${e.genre} ${a}` + (left === null ? '' : left < 0 ? `　${yen(-left)} オーバー` : low ? `　残りわずか ${yen(left)}` : `　残り ${yen(left)}`), 'praise', 4800, () => openEdit(e.id)); return;
+    toast(`${head}${g}\n${e.genre} ${a}` + (left === null ? '' : left < 0 ? `　${yen(-left)} オーバー` : low ? `　残りわずか ${yen(left)}` : `　残り ${yen(left)}`) + (e.span ? `\n前回から${spanTxt(e.span)}で使い切りでした` : ''), 'praise', 4800, () => openEdit(e.id)); return;
   }
   if (e.kind === 'gaman'){
     const head = e.src === 'wish' ? pick(['手放せました！', 'ナイス判断！']) : pick(['えらい！', 'ナイス我慢！']);
@@ -1577,12 +1645,13 @@ function useAiAnswer(raw){
 /* AIに分析してもらう: 記録・振り分け・月のお金をテキストにまとめる */
 const TL = {invest:'投資', consume:'消費', waste:'浪費'};
 const AN_RANGE = [['cur', '今月'], ['m3', '直近3か月'], ['all', 'これまで全部']];
-const AN_FOCUS = [['all', 'まるごと見直し'], ['cut', '節約できるところ'], ['alloc', '予算の振り分け'], ['save', '貯金・投資のペース']];
+const AN_FOCUS = [['all', 'まるごと見直し'], ['cut', '節約できるところ'], ['alloc', '予算の振り分け'], ['save', '貯金・投資のペース'], ['bulk', 'まとめ買いの見直し']];
 const AN_ASK = {
   all:'家計全体を見て、よくできている点、気になる点、来月からできる具体的な工夫を3つ教えてください。',
   cut:'ムリなく減らせそうな出費を、ジャンル・品目・支払い方法の傾向から探して、優先順に3つ教えてください。我慢のしすぎにならない提案だとうれしいです。',
   alloc:'実際の使い方に合わせて、ジャンルごとの月の予算をどう振り分け直すとよいか、具体的な金額の案を表で出してください（合計は今月使える額に合わせて）。',
-  save:'貯金・積立投資・突発の箱のペースが目標に対して足りているか、無理がないかを見て、今後の積み立て額の案を教えてください。'
+  save:'貯金・積立投資・突発の箱のペースが目標に対して足りているか、無理がないかを見て、今後の積み立て額の案を教えてください。',
+  bulk:'【まとめ買い】の買う間隔と1日あたりの金額を見て、買う量やタイミング、年払い・まとめ買いが得かどうかの見直し案を教えてください。まとめ買いした月に予算が偏る点（月割りにするとどうなるか）にも触れてください。'
 };
 const ymd = ts => { const d = new Date(ts); return `${d.getMonth() + 1}/${d.getDate()}`; };
 async function analysisText(range, focus){
@@ -1605,6 +1674,16 @@ async function analysisText(range, focus){
   if (evs.length){ L.push(''); L.push('【イベント枠・前借り】'); evs.forEach(e => { const v = evInfo(e); L.push(`${e.name}: 合計 ${yen(e.total || 0)}（貯金箱から ${yen(e.jarAmt || 0)}・前借り ${yen(e.borrow || 0)}${e.borrow ? `を${e.months}か月で返済、残り ${yen(v.left)}` : ''}）`); }); }
   const ws = wishes().filter(w => !w.result);
   if (ws.length){ L.push(''); L.push('【検討中の欲しいもの】'); ws.forEach(w => L.push(`${w.name} ${yen(w.price || 0)}（${TL[w.type] || ''}）`)); }
+  const bg = {};
+  Object.values(all.months).forEach(m => (m.entries || []).forEach(e => { if (e.kind === 'spend' && e.bulk && e.memo) (bg[bkey(e.memo)] = bg[bkey(e.memo)] || {name:e.memo, a:[]}).a.push(e); }));
+  const bks = Object.values(bg);
+  if (bks.length){
+    L.push(''); L.push('【まとめ買い（タグを付けた記録）】');
+    bks.forEach(g => { g.a.sort((x, y) => x.ts - y.ts); L.push(g.name + ': ' + g.a.map((e, i) => {
+      const d = i ? Math.max(1, Math.round((e.ts - g.a[i - 1].ts) / DAY)) : 0;
+      return `${new Date(e.ts).toLocaleDateString('sv-SE')} ${yen(e.amount)}` + (d ? `（前回から${d}日・前回分は1日約${yen(Math.round(g.a[i - 1].amount / d))}）` : '');
+    }).join(' → ')); });
+  }
   for (const k of pick){
     const m = all.months[k]; if (!m) continue;
     const pl = m.plan || p, st = stats(m), sm = monthSummary(m), r = periodRange(k);
@@ -1618,7 +1697,7 @@ async function analysisText(range, focus){
     if (range !== 'all' || k >= keys.slice(-3)[0]){
       const es = [...m.entries].sort((a, b) => a.ts - b.ts).slice(-120);
       if (es.length){ L.push('記録（日付, 種類, ジャンル, 金額, メモ, 支払い）:');
-        es.forEach(e => L.push(`${ymd(e.ts)}, ${KLABEL[e.kind] || e.kind}, ${e.genre || (e.jarId ? (book.jars.find(j => j.id === e.jarId) || {}).name || '' : '')}, ${e.amount}, ${(e.memo || '').replace(/[,\n]/g, ' ')}, ${e.pay ? PAY[e.pay] || '' : ''}`)); }
+        es.forEach(e => L.push(`${ymd(e.ts)}, ${KLABEL[e.kind] || e.kind}, ${e.genre || (e.jarId ? (book.jars.find(j => j.id === e.jarId) || {}).name || '' : '')}, ${e.amount}, ${(e.memo || '').replace(/[,\n]/g, ' ')}${e.bulk ? '【まとめ買い】' : ''}, ${e.pay ? PAY[e.pay] || '' : ''}`)); }
     }
   }
   return L.join('\n');
@@ -1794,21 +1873,22 @@ function openSpend(genre, amount, memo, extra = {}){
       box.querySelectorAll('[data-sc]').forEach(b => b.onclick = () => {
         const x = L.find(y => y.id === b.dataset.sc); if (!x) return;
         if (scEdit){ book.shortcuts[g] = L.filter(y => y !== x); if (!book.shortcuts[g].length){ delete book.shortcuts[g]; scEdit = false; } persist(); drawSc(); return; }
-        closeSheet(); commit({kind:'spend', amount:x.amount, genre:g, type: x.type && x.type !== gType(g) ? x.type : undefined, pay:x.pay || defPay(), memo:x.memo});
+        closeSheet(); commit({kind:'spend', amount:x.amount, genre:g, type: x.type && x.type !== gType(g) ? x.type : undefined, pay:x.pay || defPay(), memo:x.memo, bulk:x.bulk});
       });
       const ad = $('#scAdd', box); if (ad) ad.onclick = () => {
         const amt = toNum($('#fAmt', c).value); if (!amt){ toast('先に金額（とメモ）を入れてから押してください'); $('#fAmt', c).focus(); return; }
         const t = picked(c, 'type');
-        addShortcut(g, {memo:$('#fMemo', c).value.trim(), amount:amt, pay:picked(c, 'pay'), type: t !== gType(g) ? t : undefined}); drawSc();
+        addShortcut(g, {memo:$('#fMemo', c).value.trim(), amount:amt, pay:picked(c, 'pay'), type: t !== gType(g) ? t : undefined, bulk: bulkOn() ? 1 : undefined}); drawSc();
       };
     };
     drawSc();
+    const bulkOn = bulkUi(c, extra.bulk, null, () => extra.ts || Date.now());
     bindPick(c, (n, v) => { if (n === 'g'){ $('h3 .ico', c).innerHTML = gIcon(v, 22); if (!touched) setPick(c, 'type', gType(v)); scEdit = false; drawSc(); } else if (n === 'type') touched = true; });
     if (!amount && !(quick && scOf(g0).length)) setTimeout(() => $('#fAmt', c).focus(), 50);
     $('#ok', c).onclick = () => {
       const amount = toNum($('#fAmt', c).value); if (!amount){ toast('金額を入れてください'); $('#fAmt', c).focus(); return; }
       const g = picked(c, 'g'), t = picked(c, 'type'); if (!g) return toast('ジャンルを選んでください');
-      closeSheet(); commit({kind:'spend', amount, genre:g, type: t !== gType(g) ? t : undefined, pay:picked(c, 'pay'), memo:$('#fMemo', c).value.trim(), ts:extra.ts});
+      closeSheet(); commit({kind:'spend', amount, genre:g, type: t !== gType(g) ? t : undefined, pay:picked(c, 'pay'), memo:$('#fMemo', c).value.trim(), ts:extra.ts, bulk: bulkOn() ? 1 : undefined});
       if (extra.rest) nextTodo(extra.rest);
     };
   });
@@ -1820,7 +1900,7 @@ function addShortcut(g, x){
   const L = scOf(g);
   if (L.some(y => y.memo === x.memo && y.amount === x.amount)) return toast('同じショートカットがあります');
   if (L.length >= 12) return toast('1つのジャンルに12個までです。編集で消してから登録してください', '', 4500);
-  const it = {id:newId(), memo:x.memo || '', amount:x.amount, pay:x.pay || null}; if (x.type) it.type = x.type;
+  const it = {id:newId(), memo:x.memo || '', amount:x.amount, pay:x.pay || null}; if (x.type) it.type = x.type; if (x.bulk) it.bulk = 1;
   book.shortcuts[g] = [...L, it]; persist();
   toast(`「${x.memo || g} ${yen(x.amount)}」をショートカットに登録しました`, 'praise');
 }
@@ -1839,7 +1919,7 @@ function openShortcuts(){
       box.querySelectorAll('[data-sc]').forEach(b => b.onclick = () => {
         const g = b.dataset.g, L = scOf(g), x = L.find(y => y.id === b.dataset.sc); if (!x) return;
         if (edit){ book.shortcuts[g] = L.filter(y => y !== x); if (!book.shortcuts[g].length) delete book.shortcuts[g]; persist(); draw(); return; }
-        closeSheet(); commit({kind:'spend', amount:x.amount, genre:g, type: x.type && x.type !== gType(g) ? x.type : undefined, pay:x.pay || defPay(), memo:x.memo});
+        closeSheet(); commit({kind:'spend', amount:x.amount, genre:g, type: x.type && x.type !== gType(g) ? x.type : undefined, pay:x.pay || defPay(), memo:x.memo, bulk:x.bulk});
       });
     };
     draw();
@@ -1984,6 +2064,7 @@ function openEdit(id){
       addShortcut(g, {memo:$('#fMemo', c).value.trim(), amount:amt, pay:picked(c, 'pay'), type: picked(c, 'type') !== gType(g) ? picked(c, 'type') : undefined}); };
     bindPick(c, (n, v) => { if (n === 'k'){ $('#gW', c).hidden = v !== 'spend'; $('#jW', c).hidden = v !== 'deposit'; } if (n === 'g') setPick(c, 'type', gType(v)); });
     $('#del', c).onclick = () => removeEntry(e);
+    const bulkOn = bulkUi(c, e.bulk, e.id, () => e.ts);
     $('#ok', c).onclick = () => {
       const amt = toNum($('#fAmt', c).value), k = picked(c, 'k'), memo = $('#fMemo', c).value.trim();
       if (!amt && !(k === 'gaman' && memo)) return toast('金額を入れてください');
@@ -1992,13 +2073,15 @@ function openEdit(id){
       if (k === 'spend'){ e.genre = picked(c, 'g') || gNames()[0]; const t = picked(c, 'type'); if (t && t !== gType(e.genre)) e.type = t; else delete e.type; e.pay = picked(c, 'pay') || defPay(); delete e.jarId; delete e.src; }
       else if (k === 'gaman'){ delete e.jarId; delete e.genre; delete e.type; delete e.pay; if (e.src !== 'wish') delete e.src; }
       else { e.jarId = $('#fJar', c).value || ensureJar().id; delete e.genre; delete e.type; delete e.pay; e.src = e.src && e.src !== 'wish' ? e.src : 'wallet'; }
+      delete e.span; if (k === 'spend' && bulkOn() && memo){ e.bulk = 1; const pv = bulkPrev(memo, e.ts, e.id); if (pv) e.span = spanDays(pv, e.ts); } else delete e.bulk;
+      bulkSync(e);
       applyJar(e, 1); persist(); closeSheet(); render(); toast('直しました');
     };
   });
 }
 function removeEntry(e){
   if (!ready) return;
-  applyJar(e, -1); month.entries = month.entries.filter(x => x.id !== e.id);
+  applyJar(e, -1); month.entries = month.entries.filter(x => x.id !== e.id); bulkSync({id:e.id});
   persist(); closeSheet(); render(); toast('取り消しました');
 }
 function finishListEdit(key){
