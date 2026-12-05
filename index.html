@@ -410,6 +410,31 @@ button,select,input,label,.tile{touch-action:manipulation;-webkit-tap-highlight-
 .toast span{flex:1;white-space:pre-line}
 .toast button{flex:none;height:34px;padding:0 14px;border-radius:999px;border:1.5px solid currentColor;color:inherit;font-weight:800}
 .spark{position:fixed;inset:0;pointer-events:none;z-index:55}
+.cele{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;pointer-events:none;background:rgba(14,14,14,.38);animation:cfade .25s ease-out both}
+.cele.out{opacity:0;transition:opacity .35s}
+@keyframes cfade{from{opacity:0}}
+.cele .rays{position:absolute;left:50%;top:50%;width:150vmax;height:150vmax;margin:-75vmax 0 0 -75vmax;background:repeating-conic-gradient(rgba(227,255,59,.55) 0 10deg,transparent 10deg 24deg);-webkit-mask:radial-gradient(circle,#000 0,transparent 36%);mask:radial-gradient(circle,#000 0,transparent 36%);animation:cspin 9s linear infinite}
+@keyframes cspin{to{transform:rotate(360deg)}}
+.cele .conf{position:absolute;left:50%;top:50%;width:0;height:0}
+.cele .conf i{position:absolute;left:-6px;top:-6px;width:12px;height:12px;border:1.5px solid #111;opacity:0;animation:cburst 1.7s cubic-bezier(.2,.8,.3,1) both}
+.cele.big .conf i{animation-duration:2.2s}
+@keyframes cburst{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:1}55%{transform:translate(var(--dx),var(--dy)) rotate(var(--r)) scale(1);opacity:1}100%{transform:translate(var(--dx),calc(var(--dy) + 180px)) rotate(calc(var(--r) * 2)) scale(1);opacity:0}}
+.ccard{position:relative;pointer-events:auto;width:min(82vw,360px);padding:22px 20px 20px;text-align:center;background:var(--hl);color:#111;border:3px solid #111;border-radius:30px;box-shadow:6px 6px 0 #111;animation:cpop .6s cubic-bezier(.2,1.4,.4,1) both}
+.cele.big .ccard{width:min(88vw,400px);padding-top:26px}
+@keyframes cpop{0%{transform:scale(.35) rotate(-7deg);opacity:0}60%{transform:scale(1.1) rotate(2deg);opacity:1}100%{transform:scale(1) rotate(0)}}
+.ccard .chead{font-size:22px;font-weight:900;line-height:1.3}
+.cele.big .chead{font-size:26px}
+.ccard .cpt{display:flex;align-items:baseline;justify-content:center;gap:4px;margin:6px 0 2px;color:var(--blue);animation:cthump .55s .2s cubic-bezier(.3,1.6,.5,1) both}
+.cpt .num{font-size:76px;font-weight:900;letter-spacing:-2px;line-height:1;-webkit-text-stroke:0}
+.cele.big .cpt .num{font-size:92px}
+.cpt small{font-size:30px;font-weight:900}
+@keyframes cthump{0%{transform:scale(.5)}70%{transform:scale(1.18)}100%{transform:scale(1)}}
+.ccard .cup{display:inline-block;margin:8px 0 2px;padding:8px 18px;border-radius:999px;background:var(--blue);color:#fff;font-size:20px;font-weight:900;animation:cthump .6s .5s both}
+.ccard .cdet{margin-top:8px;font-size:14px;font-weight:700;line-height:1.6}
+.ccard .cplant{height:120px;margin:-6px 0 4px;animation:cthump .6s .35s both}
+.ccard .cplant svg{height:100%;width:auto}
+.ccard .cact{margin-top:12px;height:36px;padding:0 20px;border-radius:999px;border:2px solid #111;font-weight:800;background:#fff;color:#111}
+@media (prefers-reduced-motion: reduce){.cele .rays,.cele .conf{display:none}.ccard,.cpt,.cup,.cplant{animation:none}}
 .spark i{position:absolute;top:0;width:9px;height:9px;border:1.5px solid #111;background:var(--hl);animation:fall 1.4s ease-out forwards}
 @keyframes fall{from{transform:translateY(-10vh) rotate(0)}to{transform:translateY(90vh) rotate(540deg);opacity:0}}
 .busy{display:inline-block;width:18px;height:18px;border:2.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
@@ -1816,7 +1841,40 @@ function openImport(){
 
 /* ---------- toast / sparkle ---------- */
 let toastT;
+let celeT = 0, celeRaf = 0;
+function celeHide(){ const el = $('#cele'); clearTimeout(celeT); cancelAnimationFrame(celeRaf); if (el){ el.classList.add('out'); setTimeout(() => { if (el.classList.contains('out')) el.remove(); }, 380); } }
+function celebrate(msg, kind, ms, action){   // ポイントをもらったときは、画面の真ん中に大きく
+  const m = msg.match(/　\+([\d,]+)P/), pts = +m[1].replace(/,/g, ''), um = msg.match(/　(\S+?)になりました！/);
+  const clean = msg.replace(/　\+[\d,]+P/, '').replace(/　\S+?になりました！/, '');
+  const [head, ...rest] = clean.split('\n'), idx = um ? STAGES.findIndex(x => x[1] === um[1]) : -1;
+  const big = !!um || kind === 'gold' || pts >= 100;
+  const old = $('#cele'); if (old) old.remove(); clearTimeout(celeT); cancelAnimationFrame(celeRaf);
+  const el = document.createElement('div'); el.id = 'cele'; el.className = 'cele' + (big ? ' big' : '');
+  el.innerHTML = `<div class="rays"></div><div class="conf"></div><div class="ccard" role="status">
+    ${idx > 0 ? `<div class="cplant">${plantSvg(idx, speciesOf(month.key), 'cp')}</div>` : ''}
+    <div class="chead">${esc(head)}</div>
+    <div class="cpt"><span class="num" id="cNum">+0</span><small>P</small></div>
+    ${um ? `<div class="cup">${esc(um[1])}になりました！</div>` : ''}
+    ${rest.length ? `<div class="cdet">${rest.map(esc).join('<br>')}</div>` : ''}
+    ${action ? '<button class="cact" type="button">直す</button>' : ''}</div>`;
+  document.body.appendChild(el);
+  const conf = $('.conf', el), cols = ['#E3FF3B', '#2230E6', '#FFB800', '#fff', '#FF7AAE', '#7FD6FF'], N = big ? 90 : 56, R = Math.min(innerWidth, 520) / 2;
+  for (let i = 0; i < N; i++){
+    const q = document.createElement('i'), a = Math.random() * Math.PI * 2, d = R * (.45 + Math.random() * (big ? 1.25 : .95));
+    q.style.cssText = `--dx:${(Math.cos(a) * d).toFixed(0)}px;--dy:${(Math.sin(a) * d - 40).toFixed(0)}px;--r:${(Math.random() * 720 - 360).toFixed(0)}deg;background:${cols[i % cols.length]};animation-delay:${(Math.random() * .12).toFixed(2)}s;` +
+      (i % 4 === 0 ? 'border-radius:50%;' : i % 7 === 0 ? 'clip-path:polygon(50% 0,62% 38%,100% 38%,70% 60%,82% 100%,50% 76%,18% 100%,30% 60%,0 38%,38% 38%);border:0;width:16px;height:16px;' : '');
+    conf.appendChild(q);
+  }
+  const num = $('#cNum', el), dur = big ? 900 : 650, t0 = performance.now() + 180;
+  const step = t => { const k = Math.max(0, Math.min(1, (t - t0) / dur)), v = Math.round(pts * (1 - Math.pow(1 - k, 3))); num.textContent = '+' + v.toLocaleString(); if (k < 1) celeRaf = requestAnimationFrame(step); };
+  celeRaf = requestAnimationFrame(step);
+  try { navigator.vibrate && navigator.vibrate(big ? [30, 40, 60] : 25); } catch {}
+  $('.ccard', el).onclick = celeHide;
+  const b = $('.cact', el); if (b) b.onclick = ev => { ev.stopPropagation(); celeHide(); action(); };
+  celeT = setTimeout(celeHide, big ? 3800 : 2600);
+}
 function toast(msg, kind = '', ms = 3200, action = null){
+  if ((kind === 'praise' || kind === 'gold') && /　\+[\d,]+P/.test(msg)) return celebrate(msg, kind, ms, action);
   const t = $('#toast'), b = $('#toastAct');
   $('#toastMsg').textContent = msg; t.className = 'toast show ' + kind;
   b.hidden = !action; b.onclick = action ? () => { t.className = 'toast ' + kind; action(); } : null;
