@@ -377,6 +377,7 @@ body[data-tab="plan"] .dock,body[data-tab="garden"] .dock{display:none}
 .scg{display:flex;align-items:center;gap:8px;font-size:14px}.scg .ico{display:flex}
 .sc[aria-pressed="true"]{background:var(--blue);color:var(--on-blue);border-color:var(--blue)}
 .sc.add{border-style:dashed;color:var(--sub);font-weight:600}
+.gh{margin-top:26px}.ghh{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:0 2px 8px;border-bottom:2px solid var(--ink)}.ghh b{font-size:15px;font-weight:800}.ghh span{font-size:13px;color:var(--sub);font-weight:700}.gh .rec .a{font-size:15px}.gh .rec .m small{font-size:11px}.gh .none{margin:14px 2px 4px;font-size:13px;color:var(--sub)}
 .bk{margin-top:2px}.bk .note{margin:6px 2px 0;font-size:12px;line-height:1.6}
 .sc.del{border-color:var(--warn)}.sc.del svg{color:var(--warn)}
 /* AIに頼む */
@@ -1919,8 +1920,16 @@ function openSpend(genre, amount, memo, extra = {}){
   const quick = !amount && !extra.rest && !extra.ts;   // ショートカットは、ふつうに開いたときだけ
   openSheet(`<h3><span class="ico">${gIcon(g0, 22)}</span>使った</h3>${quick ? '<div class="scbox" id="scBox"></div>' : ''}${bigAmt('fAmt', amount)}${genreGrid(g0)}
     <div class="duo">${typeSeg(extra.type || gType(g0))}${paySeg(extra.pay || defPay())}</div>${memoField(memo)}
-    <button class="btn" id="ok" type="button">${IC.check(22)}記録</button>`, c => {
+    <button class="btn" id="ok" type="button">${IC.check(22)}記録</button><div class="gh" id="gHist"></div>`, c => {
     let touched = !!extra.type, scEdit = false;
+    const drawGh = () => {   // 今月、このジャンルに記録した内容（記録ボタンの下）
+      const g = picked(c, 'g') || g0, box = $('#gHist', c); if (!box) return;
+      const L = month.entries.filter(e => e.kind === 'spend' && e.genre === g).sort((a, b) => b.ts - a.ts);
+      box.innerHTML = `<div class="ghh"><b>今月の${esc(g)}</b><span class="num">${L.length ? `${yen(sum(L, e => e.amount))}・${L.length}件` : ''}</span></div>` +
+        (L.length ? L.map(e => `<button class="rec" data-gh="${e.id}" type="button"><span class="m"><b>${esc(e.memo || g)}</b><small>${ymd(e.ts)}（${WD[new Date(e.ts).getDay()]}）・${esc(PAY[e.pay] || 'カード')}${e.bulk ? '・まとめ買い' : ''}</small></span><span class="a num">−${yen(e.amount)}</span></button>`).join('') : `<p class="none">まだ記録がありません</p>`);
+      box.querySelectorAll('[data-gh]').forEach(b => b.onclick = () => { closeSheet(); openEdit(b.dataset.gh); });
+    };
+    drawGh();
     const drawSc = () => {
       const box = $('#scBox', c); if (!box) return;
       const g = picked(c, 'g') || g0, L = scOf(g);
@@ -1941,7 +1950,7 @@ function openSpend(genre, amount, memo, extra = {}){
     };
     drawSc();
     const bulkOn = bulkUi(c, extra.bulk, null, () => extra.ts || Date.now());
-    bindPick(c, (n, v) => { if (n === 'g'){ $('h3 .ico', c).innerHTML = gIcon(v, 22); if (!touched) setPick(c, 'type', gType(v)); scEdit = false; drawSc(); } else if (n === 'type') touched = true; });
+    bindPick(c, (n, v) => { if (n === 'g'){ $('h3 .ico', c).innerHTML = gIcon(v, 22); if (!touched) setPick(c, 'type', gType(v)); scEdit = false; drawSc(); drawGh(); } else if (n === 'type') touched = true; });
     if (!amount && !(quick && scOf(g0).length)) setTimeout(() => $('#fAmt', c).focus(), 50);
     $('#ok', c).onclick = () => {
       const amount = toNum($('#fAmt', c).value); if (!amount){ toast('金額を入れてください'); $('#fAmt', c).focus(); return; }
