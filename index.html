@@ -411,6 +411,7 @@ button,select,input,label,.tile{touch-action:manipulation;-webkit-tap-highlight-
 .toast span{flex:1;white-space:pre-line}
 .toast button{flex:none;height:34px;padding:0 14px;border-radius:999px;border:1.5px solid currentColor;color:inherit;font-weight:800}
 .spark{position:fixed;inset:0;pointer-events:none;z-index:55}
+.pinfo .proj{margin-top:6px;font-size:11px;line-height:1.4;color:var(--sub)}
 .cele{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;pointer-events:none;background:rgba(14,14,14,.38);animation:cfade .25s ease-out both}
 .cele.out{opacity:0;transition:opacity .35s}
 @keyframes cfade{from{opacity:0}}
@@ -617,40 +618,44 @@ const typeOf = (e, m) => e.type || gType(e.genre, (m || month).plan);
 const defPay = () => (month && month.plan.pay) || book.plan.pay || 'card';
 
 /* ---------- points → the month's plant ---------- */
-const STAGES = [[0, 'たね'], [100, '芽'], [1500, 'つぼみ'], [4000, '花'], [8000, '花束'], [15000, '大きな花束']];
-const PT = {rec:30, day:100, gaman:150, wishGaman:300, wish:100, achieve:1000, yenPer:20, budgetOK:500};
+const STAGES = [[0, 'たね'], [100, '芽'], [1500, 'つぼみ'], [3000, '花'], [5000, '花束'], [8000, '大きな花束']];
+const PT = {rec:40, gaman:150, wishGaman:300, wish:100, achieve:1000, ai:200, aiMax:3, yenPer:10};
 const stageOf = p => { let i = 0; STAGES.forEach(([t], k) => { if (p >= t) i = k; }); return i; };
 /* 花の色: 月ごとにランダム(同じ月はいつも同じ色、前の月とは別の色) */
 const PCOL = [['ピンク', '#EC4E93'], ['オレンジ', '#F28A1E'], ['水色', '#2FA4E7'], ['紫', '#8A4FD8'], ['緑', '#35A853'], ['黒', null]];
 const _n = key => yOf(key) * 12 + moOf(key), _h = n => ((Math.imul(n + 7, 2654435761) >>> 7) ^ (Math.imul(n * 31 + 3, 40503) >>> 3)) >>> 0;
 function colOf(key){ let c = _h(_n(key)) % 6; const pc = _h(_n(key) - 1) % 6; if (c === pc) c = (c + 1 + _h(_n(key) + 99) % 5) % 6; return c; }
 const speciesOf = key => _n(key) % 3 + 3 * colOf(key);
+/* 月末の貯金: 目標貯金 + 使える額の残り（赤字なら目標から引く）。月が終わると決まる */
+const isClosed = m => !!m.settled || m.key !== curKey();
+function saveOf(m){
+  const st = stats(m), goal = m.plan.saveTarget || 0, surplus = st.usable - st.spent;
+  const outside = sum(m.entries.filter(e => e.kind === 'deposit' && e.src === 'outside'), e => e.amount);
+  return {goal, surplus, outside, total: Math.max(0, goal + surplus) + outside, floor: Math.max(0, goal + Math.min(0, surplus)) + outside};
+}
 function pointsOf(m){
-  const r = {rec:0, days:0, gaman:0, wishGaman:0, wish:0, saveYen:0, achieve:0, ok:false};
-  const days = new Set();
+  const r = {rec:0, gaman:0, wishGaman:0, wish:0, achieve:0, ai:0};
   for (const e of m.entries){
     if (e.kind === 'achieve'){ r.achieve++; continue; }
-    if (e.kind === 'leftover'){ r.saveYen += e.amount; continue; }
-    if (e.kind === 'deposit' && e.src === 'reserve') continue;
+    if (e.kind === 'leftover' || (e.kind === 'deposit' && (e.src === 'reserve' || e.src === 'target'))) continue;
     if (e.kind === 'gaman'){ if (e.src === 'wish') r.wishGaman++; else r.gaman++; }
     else r.rec++;
-    if (e.kind === 'deposit') r.saveYen += e.amount;
-    const d = new Date(e.ts); days.add(d.getMonth() * 40 + d.getDate());
   }
-  r.days = days.size;
   const {start, end} = periodRange(m.key);
   r.wish = (book.wishes || []).filter(w => w.created >= +start && w.created < +end).length;
-  if (m.settled){ const st = stats(m); r.ok = st.spent > 0 && st.remaining >= 0; }
+  r.ai = Math.min(PT.aiMax, (book.aiLog || []).filter(t => t >= +start && t < +end).length);
+  const sv = saveOf(m), closed = isClosed(m), saveYen = closed ? sv.total : sv.floor, savePts = Math.floor(saveYen / PT.yenPer);
+  r.saveYen = saveYen; r.closed = closed; r.savePts = savePts;
   const items = [
     ['記録', `${r.rec}回`, r.rec * PT.rec],
-    ['毎日つけたボーナス', `${r.days}日`, r.days * PT.day],
     ['我慢', `${r.gaman}回`, r.gaman * PT.gaman],
     ['欲しいものを検討', `${r.wish}件`, r.wish * PT.wish],
     ['検討してやめた', `${r.wishGaman}件`, r.wishGaman * PT.wishGaman],
-    ['貯金', yen(r.saveYen), Math.floor(r.saveYen / PT.yenPer)],
+    ['AIに相談', `${r.ai}回`, r.ai * PT.ai],
     ['達成', `${r.achieve}回`, r.achieve * PT.achieve],
-    ['予算内で乗り切った', r.ok ? 'OK' : '月末に', r.ok ? PT.budgetOK : 0]];
-  return {total: sum(items, x => x[2]), items, ...r};
+    ['月末の貯金', closed ? yen(sv.total) : `少なくとも ${yen(saveYen)}`, closed ? savePts : 0]];
+  const total = sum(items, x => x[2]);
+  return {total, items, proj: closed ? total : total + savePts, ...r};
 }
 function monthSummary(m){
   const st = stats(m), p = pointsOf(m), types = {invest:0, consume:0, waste:0}, pay = {cash:0, card:0, qr:0};
@@ -999,7 +1004,8 @@ function viewMonth(){
   ${sampleBar()}${wishBar()}${endBar(di, st)}
   <button class="grow" id="plantBtn" type="button" aria-label="今月の植物 ${STAGES[sg][1]} ${pts.total}ポイント">${plantSvg(sg, speciesOf(month.key), 'plant')}
     <span class="pinfo"><span class="chip">${STAGES[sg][1]}</span><b class="num">${pts.total.toLocaleString()}<i>P</i></b>
-    <small>${nx ? `${nx[1]}まで あと ${(nx[0] - pts.total).toLocaleString()}P` : 'いちばん大きく育ちました'}</small><span class="pbar"><i style="width:${pf * 100}%"></i></span></span></button>
+    <small>${nx ? `${nx[1]}まで あと ${(nx[0] - pts.total).toLocaleString()}P` : 'いちばん大きく育ちました'}</small><span class="pbar"><i style="width:${pf * 100}%"></i></span>
+    ${pts.closed ? '' : `<small class="proj">月末に少なくとも ${yen(pts.saveYen)} 貯まって +${pts.savePts.toLocaleString()}P →「${STAGES[stageOf(pts.proj)][1]}」。残りを残すほど、もっと咲きます</small>`}</span></button>
   <div class="bal"><small>使える額の残り</small><div class="bfrac"><b class="num${over ? ' over' : ''}">${over ? '−' : ''}${yen(Math.abs(st.remaining))}</b><span class="num">/ ${yen(st.usable)}</span></div>
     <div class="meter${over ? ' over' : ''}"><i style="width:${over ? 100 : frac * 100}%"></i></div>
     <div class="chips"><span class="chip num">1日 ${di.left ? yen(Math.max(0, st.remaining) / di.left) : '—'}</span>${card ? `<span class="chip num">${IC.card(14)}うちカード ${yen(card)}</span>` : ''}${st.repay ? `<span class="chip num">${IC.flag(14)}前借り返済 ${yen(st.repay)}</span>` : ''}${over ? `<span class="chip num bad">${yen(-st.remaining)} オーバー</span>` : ''}</div></div>
@@ -1054,8 +1060,7 @@ const jarIc = j => j.kind === 'reserve' ? IC.umbrella(20) : j.kind === 'reward' 
 function viewJars(){
   const act = activeJars(), p = month.plan, st = stats(month), goal = p.saveTarget || 0, left = goal - st.target;
   let h = `<div class="title"><div><h1>Saving</h1><small>貯金箱</small></div><span class="chip">${act.length}つの箱</span></div>${sampleBar()}`;
-  if (goal) h += left > 0 ? `<div class="samplebar"><span>今月の目標貯金 あと <span class="num">${yen(left)}</span></span><button id="targetBtn" type="button">入れる</button></div>`
-    : `<div class="samplebar done"><span>${IC.check(16)} 今月の目標貯金 ${yen(goal)} 入れました</span></div>`;
+  if (goal){ const sv = saveOf(month); h += `<div class="samplebar"><span>今月の目標貯金 ${yen(goal)} は月末に自動で入ります。いまの見込み <span class="num">${yen(Math.max(0, goal + Math.min(0, sv.surplus)))}</span></span></div>`; }
   h += `<div class="total"><small>貯金箱の合計</small><b class="num">${yen(sum(act, j => j.saved))}</b></div><div class="tiles">`;
   for (const j of act){
     const pr = jarP(j), full = j.kind === 'goal' && j.saved >= j.goal;
@@ -1074,7 +1079,7 @@ function viewJars(){
   return h + `</div>`;
 }
 /* ---------- 賞: 四半期(桜・ひまわり・コスモス・バラ) と 年間(花束) ---------- */
-const PZ_Q = 15000, PZ_Y = 60000;
+const PZ_Q = 12000, PZ_Y = 48000;
 const QZ = [{id:'Q1', name:'桜', months:[1, 2, 3], kind:'sakura'}, {id:'Q2', name:'ひまわり', months:[4, 5, 6], kind:'sun'},
   {id:'Q3', name:'コスモス', months:[7, 8, 9], kind:'cosmos'}, {id:'Q4', name:'バラ', months:[10, 11, 12], kind:'rose'}];
 const mk = (y, mo) => `m-${y}-${String(mo).padStart(2, '0')}`;
@@ -1167,10 +1172,10 @@ function openMonth(key){
 function openPoints(){
   const p = pointsOf(month), sg = stageOf(p.total), sp = speciesOf(month.key), nx = STAGES[sg + 1];
   openSheet(`${plantSvg(sg, sp, 'sill plant-l', true)}<h3 style="justify-content:center">${STAGES[sg][1]}　<span class="num">${p.total.toLocaleString()}P</span></h3>
-    <p class="note" style="text-align:center">${nx ? `あと ${(nx[0] - p.total).toLocaleString()}P で「${nx[1]}」` : 'いちばん大きく育ちました！'}<br>記録・我慢・貯金でポイントがたまり、月末まで育ちます</p>
+    <p class="note" style="text-align:center">${nx ? `あと ${(nx[0] - p.total).toLocaleString()}P で「${nx[1]}」` : 'いちばん大きく育ちました！'}<br>${p.closed ? '' : `月末に少なくとも ${yen(p.saveYen)} 貯まり、+${p.savePts.toLocaleString()}P で「${STAGES[stageOf(p.proj)][1]}」まで咲きます。残りを残すほど、もっと咲きます<br>`}月の途中は記録や我慢で育ち、月末の貯金で花が咲きます</p>
     <div class="ladder">${STAGES.map(([th, nm], i) => `<div class="${i === sg ? 'on' : i < sg ? 'done' : ''}">${plantSvg(i, sp, 'mini')}<span class="gl2"></span><small>${i === sg ? `<span class="mark">${nm}</span>` : nm}</small><small class="num">${th.toLocaleString()}</small></div>`).join('')}</div>
     <div>${p.items.map(([l, d, v]) => `<div class="prow2"><span>${l}</span><small>${d}</small><b class="num">+${v.toLocaleString()}P</b></div>`).join('')}</div>
-    <p class="note">記録 +${PT.rec}P（その日はじめての記録は さらに +${PT.day}P）／我慢 +${PT.gaman}P／検討に入れる +${PT.wish}P／検討してやめた +${PT.wishGaman}P／貯金 ${PT.yenPer}円ごとに1P／達成 +${PT.achieve.toLocaleString()}P／予算内で月を終える +${PT.budgetOK}P</p>
+    <p class="note">記録 +${PT.rec}P／我慢 +${PT.gaman}P／検討に入れる +${PT.wish}P／検討してやめた +${PT.wishGaman}P／AIに相談 +${PT.ai}P（月${PT.aiMax}回まで）／達成 +${PT.achieve.toLocaleString()}P／月末の貯金 ${PT.yenPer}円ごとに1P（目標貯金＋使える額の残り。赤字なら目標から引きます）</p>
     <button class="btn ghost sm" data-close type="button">閉じる</button>`);
 }
 const FLOW = [['固定費', 'var(--ink)'], ['サブスク', 'var(--sub)'], ['投資', 'var(--hair)'], ['突発の箱', 'repeating-linear-gradient(45deg,var(--ink) 0 1.5px,var(--paper) 1.5px 5px)'], ['目標貯金', 'var(--paper)'], ['使える額', 'var(--hl)']];
@@ -1335,22 +1340,33 @@ function syncReserve(m){
   }
 }
 let pendingNotice = null;
+function settleTarget(pm){   // 月末: 目標貯金を自動で貯金箱へ（赤字の分は目標から引く）
+  const st = stats(pm), goal = pm.plan.saveTarget || 0;
+  const amt = Math.max(0, goal + Math.min(0, st.usable - st.spent)) - st.target;
+  if (amt <= 0) return 0;
+  let a = saveJars().filter(j => j.kind === 'goal' && j.saved < j.goal); if (!a.length) a = saveJars().filter(j => j.kind === 'goal'); if (!a.length) a = [ensureJar()];
+  const share = Math.floor(amt / a.length / 100) * 100, ts = +daysInfo(pm.key).end - 3700000;
+  a.forEach((j, i) => { const v = i === a.length - 1 ? amt - share * (a.length - 1) : share; if (v > 0){ const e = {id:newId(), kind:'deposit', src:'target', amount:v, jarId:j.id, memo:'今月の目標貯金（月末に自動）', ts}; pm.entries.push(e); applyJar(e, 1); } });
+  return amt;
+}
 function autoSettle(pm){
-  // the month ended without moving the leftover: split it half to ご褒美箱, half to a savings jar
+  // the month ended: 目標貯金を貯金箱へ、余りは半分ずつご褒美箱と貯金箱へ
   pm.settled = true; pm._dirty = true;
-  const st = stats(pm); if (st.remaining <= 0) return;
+  settleTarget(pm);
+  const st = stats(pm), sv = saveOf(pm);
+  if (st.remaining <= 0){ pendingNotice = {key:pm.key, total:0, saved:sv.total, goal:sv.goal}; return; }
   const half = Math.floor(st.remaining / 2 / 100) * 100, other = st.remaining - half;
   const r = rewardJar(true), j = saveJars().find(x => x.kind === 'goal') || ensureJar();
   const ts = +daysInfo(pm.key).end - 3600000;
   for (const [amt, jar] of [[half, r], [other, j]]) if (amt){ const e = {id:newId(), kind:'leftover', src:'auto', amount:amt, jarId:jar.id, ts}; pm.entries.push(e); applyJar(e, 1); }
-  pendingNotice = {key:pm.key, total:st.remaining, half, other, jar:j.name};
+  pendingNotice = {key:pm.key, total:st.remaining, half, other, jar:j.name, saved:sv.total, goal:sv.goal};
 }
 function showNotice(){
   const n = pendingNotice; pendingNotice = null; if ($('#sheetRoot').childElementCount) return;
   if (!n){ checkPrizes(); return; }
   const s = prevMonth && prevMonth.key === n.key ? monthSummary(prevMonth) : null, sg = s ? stageOf(s.pts) : 0;
   openSheet(`${plantSvg(sg, speciesOf(n.key), 'sill plant-l', true)}<h3 style="justify-content:center">${moOf(n.key)}月、おつかれさまでした</h3>
-    <p class="note" style="text-align:center">余った <b class="num" style="color:var(--ink)">${yen(n.total)}</b> を半分ずつ移しました。<br>ご褒美箱へ ${yen(n.half)}　「${esc(n.jar)}」へ ${yen(n.other)}<br>${moOf(n.key)}月は「${STAGES[sg][1]}」まで育ちました</p>
+    <p class="note" style="text-align:center">${moOf(n.key)}月の貯金は <b class="num" style="color:var(--ink)">${yen(n.saved || 0)}</b>${n.goal ? `（目標 ${yen(n.goal)}）` : ''}<br>${n.total ? `余った ${yen(n.total)} は、ご褒美箱へ ${yen(n.half)}、「${esc(n.jar)}」へ ${yen(n.other)} 移しました。<br>` : ''}${moOf(n.key)}月は「${STAGES[sg][1]}」まで育ちました</p>
     <button class="btn hl" data-close type="button">${IC.check(22)}OK</button>`);
   sparkle();
 }
@@ -1441,7 +1457,7 @@ function praise(e, j, before){
     const st = stats(month), gg = month.plan.genres.find(x => x.name === e.genre);
     const left = gg ? gg.budget - (st.bySpent[e.genre] || 0) : null;
     const low = left !== null && left >= 0 && gg.budget && left < gg.budget * .2;
-    const head = lastGain && lastGain.gain >= PT.rec + PT.day ? '今日も記録できました！' : pick(['記録えらい！', '記録ナイス！', 'ちゃんと記録できました']);
+    const head = pick(['記録えらい！', '記録ナイス！', 'ちゃんと記録できました']);
     toast(`${head}${g}\n${e.genre} ${a}` + (left === null ? '' : left < 0 ? `　${yen(-left)} オーバー` : low ? `　残りわずか ${yen(left)}` : `　残り ${yen(left)}`) + (e.span ? `\n前回から${spanTxt(e.span)}で使い切りでした` : ''), 'praise', 4800, () => openEdit(e.id)); return;
   }
   if (e.kind === 'gaman'){
@@ -1758,11 +1774,13 @@ function openAsk(mode0){
     bindPick(c, (n, v) => { if (n === 'mode') mode = v; if (n === 'range') range = v; if (n === 'focus') focus = v; cache = ''; draw(); });
     draw();
     const go = async same => {
-      const text = await getText(); const ok = await copyText(text);
-      book.aiAskedAt = Date.now(); persist(); closeSheet();
-      if (ins){ toast(ok ? '頼む文をコピーしました。Claudeのチャットに貼り付けて送ってください' : 'コピーできませんでした', '', 4500); return; }
-      if (same && url){ toast('頼む文をコピーしました。チャットに貼り付けて送ってください', '', 4500); openUrl(url); }
-      else if (text.length > 1800){ toast('頼む文をコピーしました。チャットに貼り付けて送ってください', '', 4500); openUrl('https://claude.ai/new'); }
+      const text = await getText(); const ok = await copyText(text), p0 = pointsOf(month).total;
+      book.aiAskedAt = Date.now(); if (mode === 'analyze' && ok) book.aiLog = [...(book.aiLog || []), Date.now()].slice(-60);
+      persist(); closeSheet(); render();
+      const g = mode === 'analyze' ? gtxt(gainFrom(p0)) : '', tk = g ? 'praise' : '', head = g ? `AIに相談できました${g}\n` : '';
+      if (ins){ toast(ok ? `${head}頼む文をコピーしました。Claudeのチャットに貼り付けて送ってください` : 'コピーできませんでした', ok ? tk : '', 4500); return; }
+      if (same && url){ toast(`${head}頼む文をコピーしました。チャットに貼り付けて送ってください`, tk, 4500); openUrl(url); }
+      else if (text.length > 1800){ toast(`${head}頼む文をコピーしました。チャットに貼り付けて送ってください`, tk, 4500); openUrl('https://claude.ai/new'); }
       else openUrl('https://claude.ai/new?q=' + encodeURIComponent(text));
     };
     const s = $('#aSame', c); if (s) s.onclick = () => go(true);
@@ -2020,7 +2038,7 @@ function openLeftover(target = month, amount){
       const ts = isPrev ? +daysInfo(target.key).end - 3600000 : undefined, p0 = pointsOf(target).total;
       if (r) commit({kind:'leftover', amount:r, jarId:rewardJar(true).id, ts}, target, true);
       if (o) commit({kind:'leftover', amount:o, jarId:$('#lJar', c).value || ensureJar().id, ts}, target, true);
-      if (isPrev){ target.settled = true; target._dirty = true; persist(); render(); }
+      if (isPrev){ target.settled = true; target._dirty = true; settleTarget(target); persist(); render(); }
       closeSheet(); toast(`${yen(r + o)} 残して乗り切りました！${gtxt(gainFrom(p0, target))}\nご褒美箱へ ${yen(r)}`, 'praise', 4800);
     };
   });
